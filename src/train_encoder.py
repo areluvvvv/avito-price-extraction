@@ -22,7 +22,12 @@ def main():
     parser.add_argument("--budget", type=int, default=2048)
     parser.add_argument("--fp32", action="store_true")
     args = parser.parse_args()
-    assert torch.backends.mps.is_available()
+    if not torch.backends.mps.is_available():
+        parser.error(
+            "RuBERT-base training requires Apple MPS. The CPU baseline is available via make cpu."
+        )
+    if args.epochs < 1 or args.budget < 512:
+        parser.error("Use positive epochs and a token budget of at least 512.")
     torch.set_num_threads(4)
     dev = "mps"
     with open("docs.pkl", "rb") as f:

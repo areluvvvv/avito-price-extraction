@@ -135,19 +135,19 @@ ABBR = re.compile(
 
 def extended(t):
     s = clean(t)
-    spans = {(a, b): (base, l) for a, b, base, l in extract(t, Q_SUFFIX)}
+    spans = {(a, b): (base, level) for a, b, base, level in extract(t, Q_SUFFIX)}
     for m in EXTRA_SPAN.finditer(s):
         a, b = m.span()
         spans.setdefault((a, b), (b, 2))
         if u := Q_SUFFIX.match(s, b):
             spans.setdefault((a, u.end()), (b, 2))
-    for (a, b), (base, l) in list(spans.items()):
+    for (a, b), (base, level) in list(spans.items()):
         if u := ABBR.match(s, b):
             spans.setdefault((a, u.end()), (base, 2))
         if s[b : b + 1] == "." and "." in s[a:b]:
             spans.setdefault((a, b + 1), (base, 2))
     return [
-        (a, b, base, l)
-        for (a, b), (base, l) in sorted(spans.items())
+        (a, b, base, level)
+        for (a, b), (base, level) in sorted(spans.items())
         if t[a:b] == t[a:b].strip() and not MASK.search(t[a:b])
     ]

@@ -3,8 +3,6 @@
 import math
 import re
 
-import numpy as np
-
 from amounts import amount
 from candidates import extract
 
@@ -87,6 +85,8 @@ def comparison(ms, cs, values):
 
 
 def none_rows(X, starts):
+    import numpy as np
+
     # Preserve the shared context, pool candidate indicators for the NONE alternative.
     empty = np.maximum.reduceat(X, starts, axis=0)
     empty[:, :40] = X[starts, :40]

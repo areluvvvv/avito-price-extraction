@@ -41,8 +41,8 @@ class Markup:
             else []
         )
 
-    def pack(self, record, cs, offset):
-        _, v, ms, y = record
+    def encode_dialogue(self, record, cs):
+        _, v, ms, _ = record
         prefix = [self.cls] + self.tokens(CATEGORIES[v]) + [self.sep]
         ids = []
         bounds = {}
@@ -73,6 +73,11 @@ class Markup:
                     cur = pos
                 ids.extend(self.tokens(s[cur:]))
             ids.append(self.sep)
+        return prefix, ids, bounds
+
+    def pack(self, record, cs, offset):
+        _, _, ms, y = record
+        prefix, ids, bounds = self.encode_dialogue(record, cs)
         capacity = MAXLEN - len(prefix) - 1
         windows = []
         win_start = -1
@@ -308,6 +313,7 @@ if __name__ == "__main__":
     p.add_argument("--folds", type=int, nargs="+", default=list(range(5)))
     p.add_argument("--save", action="store_true")
     args = p.parse_args()
+    OUT.mkdir(exist_ok=True)
     device = (
         "cuda"
         if torch.cuda.is_available()

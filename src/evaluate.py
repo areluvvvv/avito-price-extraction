@@ -7,36 +7,11 @@ import numpy as np
 
 import calibrate
 from data import OUT, VS, fingerprint, index_data, load
-from decision import Pool
+from pool import Pool
+from score import metric
 from validate import write_checked
 
 MODES = ("point", "rank", "neural")
-
-
-def section(y, pred):
-    y = np.asarray(y, object)
-    pred = np.asarray(pred, object)
-    tp = int(((pred == y) & (y != "NONE")).sum())
-    p = int((pred != "NONE").sum())
-    t = int((y != "NONE").sum())
-    return {
-        "C": tp,
-        "P": p,
-        "T": t,
-        "F1": 2 * tp / (p + t) if p + t else 0.0,
-        "false_price": int(((y == "NONE") & (pred != "NONE")).sum()),
-        "miss": int(((y != "NONE") & (pred == "NONE")).sum()),
-        "wrong_price": int(((y != "NONE") & (pred != "NONE") & (y != pred)).sum()),
-    }
-
-
-def metric(y, pred, vertical, sel):
-    report = {}
-    for v in VS:
-        a = (vertical == v) & sel
-        report[v] = section(y[a], pred[a])
-    report["macro"] = float(np.mean([r["F1"] for r in report.values()]))
-    return report
 
 
 def thresholds(y, top, prob, vertical, train):
@@ -66,16 +41,32 @@ def decide(top, prob, vertical, cut):
     return np.where(prob >= np.array([cut[v] for v in vertical]), top, "NONE")
 
 
-def load_scores(mode, fold, owner, pool, digest, ks=range(5), use_rules=True):
+def load_scores(
+    mode,
+    fold,
+    owner,
+    pool,
+    digest,
+    ks=range(5),
+    use_rules=True,
+    *,
+    directory=OUT,
+    filename="{mode}_{k}.npz",
+):
     # A training row is scored by just the fold that held it out. Validation
     # and test are scored by every fold, and probabilities are averaged.
     scores = np.zeros(len(pool.labels))
     for k in ks:
-        with np.load(OUT / f"{mode}_{k}.npz") as data:
-            assert data["digest"].item() == digest, "candidate ordering changed"
+        path = directory / filename.format(mode=mode, k=k)
+        with np.load(path) as data:
+            if data["digest"].item() != digest:
+                raise ValueError(f"{path}: candidate ordering changed")
             z = data["scores"]
         ok = (fold[owner] == k) | (fold[owner] < 0)
-        assert np.array_equal(np.isfinite(z), ok)
+        if not np.array_equal(np.isfinite(z), ok):
+            raise ValueError(
+                f"{path}: fold mask inconsistent with out-of-fold predictions"
+            )
         scores += pool.project(np.where(ok, z, -np.inf), mode, apply_rules=use_rules)
     scores[fold[pool.chats] < 0] /= len(ks)
     return scores
@@ -101,7 +92,8 @@ def fit_blend(outputs, pool, gold, vert, train):
     return alpha, results
 
 
-def bootstrap(y, a, b, vert, select):
+def paired_intervals(y, a, b, vert, select):
+    """Resample dialogues within each vertical, paired across predictions."""
     rng = np.random.default_rng(42)
     dist = np.zeros((2, 5000))
     for v in VS:
@@ -111,10 +103,10 @@ def bootstrap(y, a, b, vert, select):
         for k, p in enumerate([a, b]):
             pos = p[sub] != "NONE"
             c = (pos & (y[sub] == p[sub]))[ix].sum(1)
-            dist[k] += 0.5 * c / (pos[ix].sum(1) + t)
+            dist[k] += 0.5 * c / np.maximum(pos[ix].sum(1) + t, 1)
     return {
-        "hybrid_95": np.quantile(dist[0], [0.025, 0.975]).tolist(),
-        "delta_vs_trees_95": np.quantile(dist[0] - dist[1], [0.025, 0.975]).tolist(),
+        "macro_95": np.quantile(dist[0], [0.025, 0.975]).tolist(),
+        "delta_95": np.quantile(dist[0] - dist[1], [0.025, 0.975]).tolist(),
     }
 
 
@@ -209,7 +201,11 @@ def run(ks=range(5), save=True):
     if not save:
         return stats
     assert len(ks) == 5
-    stats["uncertainty"] = bootstrap(gold, pred["hybrid"], pred["trees"], vert, val)
+    intervals = paired_intervals(gold, pred["hybrid"], pred["trees"], vert, val)
+    stats["uncertainty"] = {
+        "hybrid_95": intervals["macro_95"],
+        "delta_vs_trees_95": intervals["delta_95"],
+    }
     stats["output"] = write_checked(
         "answer.csv",
         [r for r, f in zip(records, fold) if f == -2],

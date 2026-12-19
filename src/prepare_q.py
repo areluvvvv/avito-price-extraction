@@ -1,65 +1,56 @@
-import json
+"""Prepare the training prompts and both inference orders for Services."""
+
 import random
+from collections import Counter
 from pathlib import Path
 
-from common import NONE, labels, read
-from prompts import letters, prompts, tokenizer
+from common import NONE, dump, labels, read
+from prompts import choices, encode, letters, prompts, tokenizer
 
-here = Path.cwd()
-digest, docs = read()
-tok = tokenizer(str(here / "qwen"))
-abc = letters(tok)
-rng = random.Random(42)
-training = []
-evaluation = []
-skipped = 0
-for d in docs:
-    if d["v"] != "Services" or not d["cs"]:
-        continue
-    tr = d["f"] > 0
-    if tr and d["y"] not in labels(d) + [NONE]:
-        skipped += 1
-        continue
-    for ids, opts, cut in prompts(tok, d, limit=1536, chunk=25, tta=False):
-        if tr:
+LIMIT = 1536
+
+
+def build_views(tok, docs):
+    rng = random.Random(42)
+    training, evaluation, reverse = [], [], []
+    stats = Counter()
+    for doc in docs:
+        if doc["v"] != "Services" or not doc["cs"]:
+            continue
+        training_row = doc["f"] > 0
+        if training_row and doc["y"] not in labels(doc) + [NONE]:
+            stats["train_missing_target"] += 1
+            continue
+        for ids, options, cut in prompts(tok, doc, limit=LIMIT, tta=not training_row):
+            if not training_row:
+                destination = reverse if options[-1] == NONE else evaluation
+                if cut and destination is evaluation:
+                    stats["evaluation_truncated"] += 1
+                destination.append([doc["id"], ids, options])
+                continue
             if cut:
-                skipped += 1
+                stats["train_truncated"] += 1
                 continue
             if rng.random() < 0.5:
-                import string
+                options = options[::-1]
+                ids, _ = encode(tok, doc, choices(doc, options), LIMIT - 1)
+            correct = doc["y"] if doc["y"] in options else NONE
+            training.append([ids, len(options), options.index(correct)])
+    rng.shuffle(training)
+    stats.update(train=len(training), evaluation=len(evaluation), reverse=len(reverse))
+    return training, evaluation, reverse, stats
 
-                from prompts import encode
 
-                opts = opts[::-1]
-                suf = "Верни одну букву.\n" + "\n".join(
-                    a
-                    + ") "
-                    + (
-                        NONE
-                        if s == NONE
-                        else json.dumps(s, ensure_ascii=False)
-                        + " "
-                        + str(sorted(set(c[0] for c in d["cs"] if c[-1] == s))[:8])
-                    )
-                    for a, s in zip(string.ascii_uppercase, opts)
-                )
-                ids, _ = encode(tok, d, suf, 1535)
-            training.append(
-                [ids, len(opts), opts.index(d["y"] if d["y"] in opts else NONE)]
-            )
-        else:
-            evaluation.append([d["id"], ids, opts])
-rng.shuffle(training)
-print(
-    "train",
-    len(training),
-    sum(len(x[0]) for x in training),
-    "eval",
-    len(evaluation),
-    sum(len(x[1]) for x in evaluation),
-    "skip",
-    skipped,
-)
-(here / "qdata.json").write_text(
-    json.dumps([digest, abc, training, evaluation], ensure_ascii=False)
-)
+def main():
+    digest, docs = read()
+    tok = tokenizer(str(Path("qwen").resolve()))
+    abc = letters(tok)
+    training, evaluation, reverse, stats = build_views(tok, docs)
+    dump("qdata.json", [digest, abc, training, evaluation])
+    dump("reverse.json", reverse)
+    dump("outputs/prompt_counts.json", stats)
+    print(dict(stats))
+
+
+if __name__ == "__main__":
+    main()

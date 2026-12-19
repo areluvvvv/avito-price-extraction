@@ -7,12 +7,12 @@ from pathlib import Path
 from data import EMOJI, MASK, load, rows
 
 ROOT = Path(os.environ.get("RESULTS", "results"))
-ROOT.mkdir(exist_ok=True, parents=True)
 NONE = "NONE"
 
 
 def dump(path, obj):
     path = Path(path)
+    path.parent.mkdir(exist_ok=True, parents=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False))
     tmp.replace(path)

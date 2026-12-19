@@ -11,8 +11,8 @@ import numpy as np
 from amounts import amount, comparable
 from candidates import generate
 from data import index_data
-from decision import Pool
-from evaluate import section
+from pool import Pool
+from score import section
 from validate import check
 
 

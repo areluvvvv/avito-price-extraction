@@ -10,30 +10,14 @@ import json
 
 import numpy as np
 import torch
-from catboost import CatBoostClassifier, CatBoostRanker
 
 from data import OUT, index_data, rows
-from decision import Pool
 from evaluate import MODES, blend, decide
-from trees import features, none_rows
+from pool import Pool
+from trees import feature_matrix, tree_logits
 from validate import write_checked
 
 torch.set_num_threads(1)
-
-
-def tree_logits(mode, k, X, owner):
-    if mode == "point":
-        m = CatBoostClassifier()
-        m.load_model(str(OUT / f"point_{k}.cbm"))
-        return m.predict(X, prediction_type="RawFormulaVal")
-    m = CatBoostRanker()
-    m.load_model(str(OUT / f"rank_{k}.cbm"))
-    starts = np.unique(owner, return_index=True)[1]
-    empty = none_rows(X, starts)
-    z = m.predict(
-        np.c_[np.vstack([X, empty]), np.r_[np.zeros(len(X)), np.ones(len(empty))]]
-    )
-    return z[: len(X)] - np.repeat(z[len(X) :], np.diff(np.r_[starts, len(X)]))
 
 
 def scores(records, ks=range(5), device=None):
@@ -51,10 +35,7 @@ def scores(records, ks=range(5), device=None):
     if not len(names):
         return None
     pool = Pool(records, candidates, owner, names)
-    X = np.asarray(
-        [f for r, c in zip(records, candidates) for f in features(r[1], r[2], c)],
-        dtype="f",
-    )
+    X = feature_matrix(records, candidates)
     tok = Markup()
     offset = 0
     docs = {}

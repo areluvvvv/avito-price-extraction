@@ -183,7 +183,7 @@ def features(v, ms, cs):
     return F
 
 
-def train(mode, X, owner, names, records, fold, digest):
+def train(mode, X, owner, names, records, fold, digest, out, start):
     y = np.array([r[3] for r in records], object)
     n = len(names)
     index = np.arange(n)
@@ -228,21 +228,47 @@ def train(mode, X, owner, names, records, fold, digest):
             pred = model.predict(X[b], prediction_type="RawFormulaVal")
         full = np.full(len(X), np.nan, dtype="f")
         full[b] = pred
-        model.save_model(str(OUT / f"{mode}_{k}.cbm"))
-        np.savez_compressed(OUT / f"{mode}_{k}.npz", scores=full[index], digest=digest)
+        model.save_model(str(out / f"{mode}_{k}.cbm"))
+        np.savez_compressed(out / f"{mode}_{k}.npz", scores=full[index], digest=digest)
         print(mode, k, "elapsed", round(time.time() - start, 2), flush=True)
 
 
-if __name__ == "__main__":
-    start = time.time()
-    records, fold = load()
-    candidates, owner, names = index_data(records)
-    X = np.asarray(
+def tree_logits(mode, k, X, owner, directory=OUT):
+    if mode == "point":
+        m = CatBoostClassifier()
+        m.load_model(str(directory / f"point_{k}.cbm"))
+        return m.predict(X, prediction_type="RawFormulaVal")
+    m = CatBoostRanker()
+    m.load_model(str(directory / f"rank_{k}.cbm"))
+    starts = np.unique(owner, return_index=True)[1]
+    empty = none_rows(X, starts)
+    z = m.predict(
+        np.c_[np.vstack([X, empty]), np.r_[np.zeros(len(X)), np.ones(len(empty))]]
+    )
+    return z[: len(X)] - np.repeat(z[len(X) :], np.diff(np.r_[starts, len(X)]))
+
+
+def feature_matrix(records, candidates):
+    return np.asarray(
         [f for r, c in zip(records, candidates) for f in features(r[1], r[2], c)],
         dtype="f",
     )
+
+
+def train_trees(out=OUT):
+    """Fit both objectives in their own directory and return the shared candidate index."""
+    out.mkdir(parents=True, exist_ok=True)
+    start = time.time()
+    records, fold = load()
+    candidates, owner, names = index_data(records)
+    X = feature_matrix(records, candidates)
     assert len(X) == len(owner) and np.isfinite(X).all()
     print(X.shape, "build time", time.time() - start, flush=True)
     digest = fingerprint(records, owner, names)
     for mode in ("point", "rank"):
-        train(mode, X, owner, names, records, fold, digest)
+        train(mode, X, owner, names, records, fold, digest, out, start)
+    return records, fold, candidates, owner, names, digest
+
+
+if __name__ == "__main__":
+    train_trees()
