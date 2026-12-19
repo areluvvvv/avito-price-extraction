@@ -6,6 +6,7 @@ import numpy as np
 from base_scores import base, cs, cut, digest, f, owner, pool, rec, ref, v, y
 from data import VS
 from evaluate import decide, metric
+from offer_context import resolve_offer
 from qmerge import distribution
 from service_context import resolve
 from services import refine
@@ -144,10 +145,17 @@ if (dest / "qscore.json").exists():
         refined[i] = refine(messages, cs[i], final[i])
         context[i] = resolve(messages, refined[i])
 
+    offers = context.copy()
+    for i in np.flatnonzero(v != "Services"):
+        if cs[i]:
+            offers[i] = resolve_offer(v[i], rec[i][2], context[i])
+    assert np.array_equal(offers[v == "Services"], context[v == "Services"])
+
     # The Qwen adapter was trained on folds 1–4. Report only unseen splits.
     for tag, variant, previous in [
         ("services", refined, final),
         ("context", context, refined),
+        ("offers", offers, context),
     ]:
         stats[tag] = {}
         for name, subset in [("fold0", f == 0), ("val", f == -1), ("test", f == -2)]:
@@ -155,9 +163,14 @@ if (dest / "qscore.json").exists():
             stats[tag][name] = {"changes": changed}
             if name != "test":
                 stats[tag][name].update(metric(y, variant, v, subset))
-            print(tag, name, changed, stats[tag][name].get("Services"))
+            print(tag, name, changed, stats[tag][name].get("macro"))
+        # Non-Services predictions have out-of-fold scores for the full training split.
+        oof = metric(y, variant, v, f >= 0)
+        stats[tag]["oof_by_category"] = {
+            cat: oof[cat] for cat in VS if cat != "Services"
+        }
         (dest / tag).mkdir(exist_ok=True)
         output(tag, variant)
 (dest / "training_metrics.json").write_text(json.dumps(stats, indent=2))
 print("folds", folds, "RuBERT", use, "Qwen", stats.get("qwen_used"))
-print("Selected validation metrics", metric(y, final, v, f == -1))
+print("Ensemble before postprocessing", metric(y, final, v, f == -1))

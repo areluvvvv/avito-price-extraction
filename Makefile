@@ -42,6 +42,6 @@ ensemble:
 	$(MAKE) check
 
 check:
-	set -e; for tag in joint services context; do \
+	set -e; for tag in joint services context offers; do \
 		PYTHONPATH=src $(PYTHON) -c 'from validate import check; import sys; print(sys.argv[1], check(sys.argv[1]))' "outputs/$$tag/answer.csv"; \
 	done
