@@ -1,0 +1,134 @@
+# Как воспроизвести решение
+
+[К решению](../README.md) · [Данные](data.md) · [Результаты](experiments.md)
+
+Все команды выполняются из корня репозитория. Проверенное окружение — Python 3.13, macOS на Apple M4 с 16 ГБ общей памяти. Для запуска через `make` нужен GNU Make. Демонстрация и оценка CSV работают на стандартной библиотеке Python.
+
+```bash
+git clone https://github.com/areluvvvv/avito-price-extraction.git
+cd avito-price-extraction
+python3 src/demo.py
+```
+
+В демонстрации начальный ответ задан как `NONE`. Она показывает кандидатов и работу правил на искусственных репликах. Оценки качества ниже относятся к прогонам на данных задания.
+
+## 1. Входные файлы
+
+Положите исходные CSV в корень проекта. Файлы читаются как UTF-8 с разделителем-запятой.
+
+| Файл | Строк | Поля |
+|---|---:|---|
+| `train.csv` | 19 876 | `chat_id,vertical,payload,target` |
+| `val.csv` | 3 621 | `chat_id,vertical,payload,target` |
+| `test.csv` | 3 349 | `chat_id,vertical,payload` |
+
+В `payload` находится массив JSON в порядке отправки. У каждого сообщения есть строка `text` и логическое поле `side`. Значение `false` соответствует покупателю, `true` — продавцу. Значения `chat_id` читаются как строки. Для обучения нужны все три файла, поскольку скрипты сохраняют оценки на едином индексе кандидатов.
+
+## 2. Проверка без ускорителя
+
+```bash
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-cpu.txt
+make test
+make smoke
+```
+
+`make test` проверяет в том числе разбиение, изоляцию меток при калибровке, порядок вариантов Qwen, границы сумм и подсчёт Macro-F1. `make smoke` обучает CatBoost на небольшом искусственном наборе во временной папке, удаляет оттуда размеченные файлы и сверяет повторный прогноз с исходным. Обе команды обходятся без данных задания.
+
+Для работы на исходных данных выполните следующие команды.
+
+```bash
+make audit
+make cpu
+make predict-cpu
+cmp outputs/cpu/answer.csv outputs/cpu/predictions.csv
+```
+
+`make cpu` обучает классификатор и ранжировщик на пяти фолдах. В `outputs/cpu/` сохраняются деревья, пороги в `metrics.json`, `validation.csv` и `answer.csv`. После обучения `make predict-cpu` использует только сохранённые модели, пороги и `test.csv`. Команда записывает отдельный `predictions.csv`. Сравнение через `cmp` имеет смысл при неизменном тестовом файле.
+
+## 3. Базовый ансамбль с RuBERT-tiny2
+
+В активном основном окружении установите оставшиеся зависимости.
+
+```bash
+python -m pip install -r requirements.txt
+make baseline
+```
+
+При первом запуске нужен доступ к Hugging Face. Скрипт выбирает CUDA, MPS или CPU в этом порядке. В каталоге `runs/` сохраняются деревья, обучаемые параметры энкодера, оценки по фолдам и `metrics.json`. В корне появляется `answer.csv` базовой модели.
+
+- `python src/run.py evaluate` пересчитывает калибровку и прогноз из сохранённых оценок.
+- `python src/predict.py --output predicted_base.csv` загружает модели и повторяет базовый прогноз для `test.csv` без чтения размеченных данных.
+
+## 4. Полная версия на Apple Silicon
+
+Для RuBERT-base используется PyTorch MPS. Для Qwen требуется MLX в отдельном окружении. Основное окружение оставьте активным. Если этап 3 пропущен, сначала установите `requirements.txt` в основное окружение.
+
+```bash
+python3.13 -m venv .venv-mlx
+.venv-mlx/bin/python -m pip install -r requirements-mlx.txt
+make preflight
+```
+
+Для полного обучения с нуля выполните `make train`. Если базовые модели уже обучены, продолжите с нужного этапа в таком порядке.
+
+```bash
+make encoder
+make cascade
+make qwen
+make ensemble
+```
+
+| Этап | Результат |
+|---|---|
+| `encoder` | Окна RuBERT-base до 512 токенов, чекпойнты и прогнозы пяти фолдов в `context12/` |
+| `cascade` | Детектор предложения, выбор суммы и уточнение границ в `outputs/cascade/` |
+| `qwen` | Подготовка запросов, обучение LoRA, `qadapter.safetensors` и `outputs/qscore.json` |
+| `ensemble` | Выбор моделей, проверка правил, прогнозы для val и test, `outputs/training_metrics.json` |
+
+При повторной сборке `make ensemble` считывает исходные CSV, `runs/metrics.json` и файлы оценок `runs/*.npz`, `context12/fold*.npz`, `outputs/cascade/{scores.npz,metrics.json}`, `results/docs.json` и `outputs/qscore.json`. Повторно загружать веса не требуется. После смены входных файлов нужно заново получить оценки для нового набора диалогов.
+
+**Результат для отправки находится в `outputs/offers/answer.csv`.** Остальные варианты нужны для сравнения.
+
+| Файл | Macro-F1 на Stepik |
+|---|---:|
+| `answer.csv` в корне после `make baseline` | 0.85349 |
+| `answer_budget.csv` после подготовки очереди Qwen | 0.85506 |
+| `outputs/joint/answer.csv` | 0.85905 |
+| `outputs/services/answer.csv` | 0.88459 |
+| `outputs/context/answer.csv` | 0.89636 |
+| `outputs/offers/answer.csv` | **0.91199** |
+
+## 5. Проверка результатов
+
+```bash
+make check
+make score
+make experiments
+make errors
+python src/audit.py --tokens --predictions outputs/offers/validation.csv
+```
+
+`make check` сверяет заголовок, множество идентификаторов и дословное вхождение каждой цены в сообщение покупателя. `make score` рассчитывает F1 на val. `make experiments` сверяет выгруженные прогнозы с отчётами обучения и выводит таблицы в Markdown. `make errors` сравнивает окончательную версию с `joint`. Для сравнения с отдельно обученным CPU-вариантом выполните `python src/errors.py --baseline outputs/cpu/validation.csv`.
+
+Проверка одного файла возможна и без ML-зависимостей.
+
+```bash
+python3 src/validate.py outputs/offers/answer.csv --test test.csv
+python3 src/score.py val.csv outputs/offers/validation.csv --json
+```
+
+## 6. Условия эксперимента
+
+| Модель | Ревизия весов | Параметры |
+|---|---|---|
+| [RuBERT-tiny2](https://huggingface.co/cointegrated/rubert-tiny2/tree/e8ed3b0c8bbf4fb6984c3de043bf7d2f4e5969ae) | `e8ed3b0` | 4 эпохи, окно до 192 токенов |
+| [RuBERT-base](https://huggingface.co/DeepPavlov/rubert-base-cased/tree/4036cab694767a299f2b9e6492909664d9414229) | `4036cab` | 3 эпохи, окно до 512 токенов |
+| [Qwen2.5-7B-Instruct](https://huggingface.co/mlx-community/Qwen2.5-7B-Instruct-4bit/tree/c26a38f6a37d0a51b4e9a1eb3026530fa35d9fed) | `c26a38f` | 4 бита, LoRA на четырёх последних слоях, до 1 536 токенов |
+
+Разбиение, перестановка вариантов Qwen и бутстреп используют начальное значение 42. Для фолда `k` у CatBoost и RuBERT-base задано `42 + k`, у RuBERT-tiny2 — `127 + k`, у каскада — `902 + k`. Для фолдов 0 и 1 у RuBERT-base бюджет пакета составлял 2 048 токенов, для остальных — 1 024. В исходном запуске обучение Qwen продолжилось с весов после 640 примеров с новым оптимизатором. [Код](../src/qfit.py) повторяет сброс состояния оптимизатора.
+
+Время можно измерить командами `make benchmark-cpu`, `time python src/predict.py --device mps --output predicted_base.csv` и `make benchmark-qwen` после обучения соответствующей модели. Для Qwen используется та же выборка из 40 чатов при неизменных файлах. [Условия замеров](experiments.md) приведены рядом с результатами.
+
+Сборка из сохранённых оценок воспроизвела файл отправки побайтно. При новом обучении результат может отличаться из-за численных различий на ускорителе. Исходные данные, кеши, веса, журналы и файлы ответов остаются локально.
