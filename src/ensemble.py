@@ -7,6 +7,8 @@ from base_scores import base, cs, cut, digest, f, owner, pool, rec, ref, v, y
 from data import VS
 from evaluate import decide, metric
 from qmerge import distribution
+from service_context import resolve
+from services import refine
 from validate import write_checked
 
 dest = Path("outputs")
@@ -135,18 +137,27 @@ if (dest / "qscore.json").exists():
     if stats["qwen_used"]:
         final[v == "Services"] = versions[chosen][v == "Services"]
     output("joint", final)
-    from services import refine
-
-    alternative = final.copy()
+    refined = final.copy()
+    context = final.copy()
     for i in np.flatnonzero(v == "Services"):
-        alternative[i] = refine(rec[i][2], cs[i], final[i])
-    for name, subset in [("fold0", f == 0), ("val", f == -1), ("test", f == -2)]:
-        print(name, "changes", sum(subset & (alternative != final)))
-        if name != "test":
-            for variant in (final, alternative):
-                print(metric(y, variant, v, subset)["Services"])
-    (dest / "services").mkdir(exist_ok=True)
-    output("services", alternative)
+        messages = rec[i][2]
+        refined[i] = refine(messages, cs[i], final[i])
+        context[i] = resolve(messages, refined[i])
+
+    # The Qwen adapter was trained on folds 1–4. Report only unseen splits.
+    for tag, variant, previous in [
+        ("services", refined, final),
+        ("context", context, refined),
+    ]:
+        stats[tag] = {}
+        for name, subset in [("fold0", f == 0), ("val", f == -1), ("test", f == -2)]:
+            changed = int((subset & (variant != previous)).sum())
+            stats[tag][name] = {"changes": changed}
+            if name != "test":
+                stats[tag][name].update(metric(y, variant, v, subset))
+            print(tag, name, changed, stats[tag][name].get("Services"))
+        (dest / tag).mkdir(exist_ok=True)
+        output(tag, variant)
 (dest / "training_metrics.json").write_text(json.dumps(stats, indent=2))
 print("folds", folds, "RuBERT", use, "Qwen", stats.get("qwen_used"))
 print("Selected validation metrics", metric(y, final, v, f == -1))

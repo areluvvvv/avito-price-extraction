@@ -1,8 +1,8 @@
 import unittest
 
 from candidates import generate
-from services import refine
 from qmerge import distribution
+from services import refine
 
 
 def select(text, prediction="NONE"):
