@@ -71,13 +71,14 @@ python3.13 -m venv .venv-mlx
 make preflight
 ```
 
-Для полного обучения с нуля выполните `make train`. Если базовые модели уже обучены, продолжите с нужного этапа в таком порядке.
+Для полного обучения с нуля выполните `make train`, затем `make refine`. Если базовые модели уже обучены, продолжите с нужного этапа в таком порядке.
 
 ```bash
 make encoder
 make cascade
 make qwen
 make ensemble
+make refine
 ```
 
 | Этап | Результат |
@@ -86,10 +87,11 @@ make ensemble
 | `cascade` | Детектор предложения, выбор суммы и уточнение границ в `outputs/cascade/` |
 | `qwen` | Подготовка запросов, обучение LoRA, `qadapter.safetensors` и `outputs/qscore.json` |
 | `ensemble` | Выбор моделей, проверка правил, прогнозы для val и test, `outputs/training_metrics.json` |
+| `refine` | Уточнение цен и проверка итоговых CSV в `outputs/refined/` |
 
 При повторной сборке `make ensemble` считывает исходные CSV, `runs/metrics.json` и файлы оценок `runs/*.npz`, `context12/fold*.npz`, `outputs/cascade/{scores.npz,metrics.json}`, `results/docs.json` и `outputs/qscore.json`. Повторно загружать веса не требуется. После смены входных файлов нужно заново получить оценки для нового набора диалогов.
 
-**Лучший проверенный на Stepik файл — `outputs/offers/answer.csv`.**
+**Лучший проверенный на Stepik файл — `outputs/refined/answer.csv`.**
 
 | Файл | Macro-F1 на Stepik |
 |---|---:|
@@ -98,7 +100,8 @@ make ensemble
 | `outputs/joint/answer.csv` | 0.85905 |
 | `outputs/services/answer.csv` | 0.88459 |
 | `outputs/context/answer.csv` | 0.89636 |
-| `outputs/offers/answer.csv` | **0.91199** |
+| `outputs/offers/answer.csv` | 0.91199 |
+| `outputs/refined/answer.csv` | **0.91822** |
 
 ### Повторная проверка цен
 
@@ -111,22 +114,26 @@ python3 src/validate.py outputs/refined/answer.csv
 
 ## 5. Проверка результатов
 
-```bash
-make check
-make score
-make experiments
-make errors
-python src/audit.py --tokens --predictions outputs/offers/validation.csv
-```
-
-`make check` сверяет заголовок, множество идентификаторов и дословное вхождение каждой цены в сообщение покупателя. `make score` рассчитывает F1 на val. `make experiments` сверяет выгруженные прогнозы с отчётами обучения и выводит таблицы в Markdown. `make errors` сравнивает окончательную версию с `joint`. Для сравнения с отдельно обученным CPU-вариантом выполните `python src/errors.py --baseline outputs/cpu/validation.csv`.
-
-Проверка одного файла возможна и без ML-зависимостей.
+Для проверки итоговых файлов достаточно стандартной библиотеки Python.
 
 ```bash
-python3 src/validate.py outputs/offers/answer.csv --test test.csv
-python3 src/score.py val.csv outputs/offers/validation.csv --json
+python3 src/validate.py outputs/refined/answer.csv --test test.csv
+python3 src/score.py val.csv outputs/refined/validation.csv --json
 ```
+
+Первая команда проверяет заголовок CSV, множество идентификаторов и дословное вхождение каждой цены в сообщение покупателя. Вторая рассчитывает F1 по категориям и Macro-F1 на val.
+
+Для разбора ошибок и проверки устойчивости выполните команды из основного окружения.
+
+```bash
+python src/errors.py --predictions outputs/refined/validation.csv --baseline outputs/offers/validation.csv
+python src/errors.py --predictions outputs/refined/validation.csv --baseline outputs/cpu/validation.csv
+python src/audit.py --tokens --predictions outputs/refined/validation.csv
+```
+
+Первое сравнение показывает эффект `make refine`. Второе требует отдельно обученного варианта `make cpu`. Третья команда пересчитывает метрику без близких совпадений с train.
+
+Для анализа промежуточных этапов есть отдельные команды. `make check` проверяет CSV от `joint` до `offers`, `make score` оценивает `offers`, а `make errors` сравнивает `offers` с `joint`. Команда `make experiments` сверяет прогнозы с отчётами обучения и выводит таблицы в Markdown.
 
 ## 6. Условия эксперимента
 
