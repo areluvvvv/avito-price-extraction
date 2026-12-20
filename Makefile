@@ -4,7 +4,7 @@ export TOKENIZERS_PARALLELISM = false
 export OMP_NUM_THREADS = 4
 
 .PHONY: help demo test smoke lint audit cpu predict-cpu benchmark-cpu baseline \
-        train preflight encoder cascade qwen benchmark-qwen ensemble check score errors experiments
+        train preflight encoder cascade qwen benchmark-qwen ensemble check score errors experiments refine
 
 help:
 	@echo "make demo           Show candidate and context rules (standard library)"
@@ -16,6 +16,7 @@ help:
 	@echo "make baseline       Fit CatBoost and RuBERT-tiny2"
 	@echo "make train          Fit the full ensemble (Apple Silicon, MPS and MLX)"
 	@echo "make ensemble       Rebuild from saved component scores"
+	@echo "make refine         Recheck offers and save an alternative CSV"
 	@echo "make score          Score the final validation CSV"
 	@echo "make experiments    Recompute validation tables"
 	@echo "make errors         Compare the final model with the unmodified ensemble"
@@ -102,3 +103,7 @@ errors:
 
 experiments:
 	$(PYTHON) src/experiments.py
+
+refine:
+	$(PYTHON) src/refine.py
+	$(PYTHON) src/score.py val.csv outputs/refined/validation.csv

@@ -89,7 +89,7 @@ make ensemble
 
 При повторной сборке `make ensemble` считывает исходные CSV, `runs/metrics.json` и файлы оценок `runs/*.npz`, `context12/fold*.npz`, `outputs/cascade/{scores.npz,metrics.json}`, `results/docs.json` и `outputs/qscore.json`. Повторно загружать веса не требуется. После смены входных файлов нужно заново получить оценки для нового набора диалогов.
 
-**Результат для отправки находится в `outputs/offers/answer.csv`.** Остальные варианты нужны для сравнения.
+**Лучший проверенный на Stepik файл — `outputs/offers/answer.csv`.**
 
 | Файл | Macro-F1 на Stepik |
 |---|---:|
@@ -99,6 +99,15 @@ make ensemble
 | `outputs/services/answer.csv` | 0.88459 |
 | `outputs/context/answer.csv` | 0.89636 |
 | `outputs/offers/answer.csv` | **0.91199** |
+
+### Повторная проверка цен
+
+После `make ensemble` выполните `make refine`. Для этого этапа достаточно Python без дополнительных библиотек, исходных `val.csv` и `test.csv`, а также двух файлов `outputs/offers/{validation,answer}.csv`. Скрипт сопоставляет строки по `chat_id`, проверяет цены в исходных репликах и записывает новые файлы в `outputs/refined/`. Исходные прогнозы остаются в `outputs/offers/`.
+
+```bash
+make refine
+python3 src/validate.py outputs/refined/answer.csv
+```
 
 ## 5. Проверка результатов
 
